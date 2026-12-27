@@ -16,7 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - natmod: the new core calls `asinf` and `hypotf`; the fdlibm link routes (x64, x86, RISC-V, Xtensa) had neither (`LinkError: undefined
   symbol: hypotf, asinf`). `asinfacosf.c` is added to the fdlibm sources and `src/math_shim.c` provides `hypotf` (also on RISC-V and
-  Xtensa, which now build `math_shim.c`; verified on x64 only). ARM links newlib, which has both.
+  Xtensa, which now build `math_shim.c`). The natmod ARM builds link newlib, which has both.
+- usermod: the same `hypotf` is missing in the qemu port's MicroPython libm (CI: `undefined reference to hypotf`, armv7m / QEMU).
+  `src/hypotf_shim.c` (weak, GNU C on a non-Linux/non-Apple target only) is added to the usermod sources (`micropython.mk`,
+  `micropython.cmake`). Verified by linking `ports/qemu` MPS2_AN385 with the usermod.
 - ffimod: `Request` keeps the range limit and step in `real_t` (as the C struct) instead of float32. A 25 m limit with a 5 m step
   lost the row at the limit in the double-precision build (5 rows, not 6), because `5 * float32(step) > float32(limit)`.
   Regression test in `tests/test_ffi.py`.

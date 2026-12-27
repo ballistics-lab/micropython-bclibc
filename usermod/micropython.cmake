@@ -57,6 +57,7 @@ add_library(usermod_tiny_bclibc INTERFACE)
 
 target_sources(usermod_tiny_bclibc INTERFACE
     "${_MOD_DIR}/src/tiny_bclibc_mp.c"
+    "${_MOD_DIR}/src/hypotf_shim.c"
 )
 
 target_include_directories(usermod_tiny_bclibc INTERFACE
