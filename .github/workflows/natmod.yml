@@ -311,6 +311,8 @@ jobs:
           ID="$MPY_TAG-${{ matrix.manylinux }}"
           HOST="$GITHUB_WORKSPACE/natmod/ci/mpyhouse/$ID/micropython-$ID"
           if "$HOST" -c "import ffi"; then
+            # the natmod symlink made above (tests/tiny_bclibc.mpy) sits next to the script and would shadow MICROPYPATH
+            rm -f tests/tiny_bclibc.mpy
             MICROPYPATH=ffimod/build/x64_dp "$HOST" -X heapsize=32M tests/test_convergence.py
           else
             echo "::warning::host micropython has no ffi module: the MicroPython-hosted convergence run is skipped"
