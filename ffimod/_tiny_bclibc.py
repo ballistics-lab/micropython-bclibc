@@ -288,7 +288,7 @@ _SHOT_SIZE    = 100
 _WIND_SIZE    = 16
 _DRAG_SIZE    = 8
 _CFG_SIZE     = 28
-_REQ_SIZE     = 16
+_REQ_SIZE     = _REQ_C_SIZE   # the Request buffer IS the C TrajectoryRequest struct (real_t wide), see _REQ_DESC
 _SHOT_HOLDER_SIZE = 1       # not used; kept for API compatibility
 _TRAJ_DATA_SIZE   = _TRAJ_C_SIZE  # rows in req.traj match C struct size
 
@@ -305,11 +305,16 @@ _I32 = uctypes.INT32
 _U8  = uctypes.UINT8
 _U16 = uctypes.UINT16
 
+# Request is kept in real_t, not float32 like Shot/Wind/Config: a float32 range limit and range step are rounded
+# independently, so a limit that is a whole multiple of the step (25 m, step 5 m) can end up *below* k * step and the row at
+# the limit is silently dropped (5 rows instead of 6 in the double-precision build; tests/test_convergence.py,
+# close_range_10m).  With the C layout the limit and step reach the core exactly as the caller gave them.
+_REQ_F = _F32 if _SP else uctypes.FLOAT64
 _REQ_DESC = {
-    "range_limit_ft": _F32 | 0,
-    "range_step_ft":  _F32 | 4,
-    "time_step":      _F32 | 8,
-    "filter_flags":   _I32 | 12,
+    "range_limit_ft": _REQ_F | 0,
+    "range_step_ft":  _REQ_F | _RS,
+    "time_step":      _REQ_F | (2 * _RS),
+    "filter_flags":   _I32 | (3 * _RS),
 }
 _SHOT_PROPS_DESC = {
     "bc":                   _F32 | 0,
@@ -597,13 +602,8 @@ def _build_props(shot_buf):
 
 
 def _pack_req_c(req):
-    """Convert Request (float32 buf) → TINY_BCLIBC_TrajectoryRequest C struct."""
-    limit, step, tstep = struct.unpack_from("<3f", req.buf, 0)
-    flags = struct.unpack_from("<i", req.buf, 12)[0]
-    req_c = bytearray(_REQ_C_SIZE)
-    struct.pack_into("<3" + _R, req_c, 0, float(limit), float(step), float(tstep))
-    struct.pack_into("<i", req_c, 3 * _RS, flags)
-    return req_c
+    """Request buffer -> TINY_BCLIBC_TrajectoryRequest C struct (same layout, see _REQ_DESC)."""
+    return bytearray(req.buf)
 
 
 def _parse_traj(buf, idx=0):

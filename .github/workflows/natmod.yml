@@ -19,11 +19,17 @@ on:
     paths:
       - "bclibc"
       - "natmod/**"
+      - "ffimod/**"
+      - "src/**"
+      - "tests/**"
       - ".github/workflows/natmod.yml"
   pull_request:
     paths:
       - "bclibc"
       - "natmod/**"
+      - "ffimod/**"
+      - "src/**"
+      - "tests/**"
       - ".github/workflows/natmod.yml"
   workflow_dispatch:
     inputs:
@@ -288,6 +294,27 @@ jobs:
           HOST="$GITHUB_WORKSPACE/natmod/ci/mpyhouse/$ID/micropython-$ID"
           file "$HOST"
           "$HOST" tests/test_bclibc.py
+
+      - name: Convergence with the Python spec (FFI backend, double precision)
+        # tests/test_convergence.py against bclibc/tests/convergence/convergence.json (submodule, checked out above;
+        # a missing fixture FAILS here because CI is set). The double-precision libtiny_bclibc.so is the gate: the natmod
+        # .mpy is always single precision and cannot meet the `adaptive` class absolute floors (see the test's header),
+        # so it is not what this step runs. x64 leg only: the library is built for the runner with its own gcc.
+        # CPython drives the same ffimod wrapper through ffimod/{ffi,uctypes}.py; the MicroPython host (-X heapsize: the
+        # fixture is 1.9 MB of JSON) runs the same file when its build has the ffi module.
+        if: matrix.arch == 'x64'
+        run: |
+          make -C ffimod x64
+          export TINY_BCLIBC_SO="$GITHUB_WORKSPACE/ffimod/build/x64_dp/libtiny_bclibc.so"
+          PYTHONPATH=ffimod/build/x64_dp python3 tests/test_convergence.py
+          python3 tests/test_ffi.py
+          ID="$MPY_TAG-${{ matrix.manylinux }}"
+          HOST="$GITHUB_WORKSPACE/natmod/ci/mpyhouse/$ID/micropython-$ID"
+          if "$HOST" -c "import ffi"; then
+            MICROPYPATH=ffimod/build/x64_dp "$HOST" -X heapsize=32M tests/test_convergence.py
+          else
+            echo "::warning::host micropython has no ffi module: the MicroPython-hosted convergence run is skipped"
+          fi
 
       - name: Run tests via QEMU
         if: matrix.kind == 'qemu'

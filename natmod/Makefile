@@ -79,6 +79,7 @@ _FDLIBM_SRCS  := $(_FDLIBM_DIR)/sf_sin.c      \
                  $(_FDLIBM_DIR)/kf_rem_pio2.c \
                  $(_FDLIBM_DIR)/atan2f.c      \
                  $(_FDLIBM_DIR)/atanf.c       \
+                 $(_FDLIBM_DIR)/asinfacosf.c  \
                  $(_FDLIBM_DIR)/ef_sqrt.c     \
                  $(_FDLIBM_DIR)/math.c
 _FDLIBM_FLAGS := -I$(MPY_DIR)/lib    \
@@ -105,7 +106,7 @@ else ifeq ($(ARCH),$(filter $(ARCH),rv32imc rv64imc))
 # recognised + absolute LO12 relocation unhandled).  Use fdlibm + libgcc
 # soft-float directly until the upstream fix lands.
 # See RISC-V_picolibc.md (same directory as this Makefile) for details and the patch.
-SRC          += $(_FDLIBM_SRCS) mem_shim.c
+SRC          += $(_FDLIBM_SRCS) mem_shim.c math_shim.c
 CFLAGS_EXTRA += $(_FDLIBM_FLAGS)
 
 else ifeq ($(ARCH),$(filter $(ARCH),xtensa xtensawin))
@@ -115,7 +116,7 @@ else ifeq ($(ARCH),$(filter $(ARCH),xtensa xtensawin))
 # hard-rejects any .data in a linked native module (confirmed by a real CI
 # failure: "LinkError: .../libm.a:lib_a-s_lib_ver.o: .data non-empty").
 # Same fdlibm-from-source route as RISC-V above sidesteps it entirely.
-SRC          += $(_FDLIBM_SRCS) mem_shim.c
+SRC          += $(_FDLIBM_SRCS) mem_shim.c math_shim.c
 CFLAGS_EXTRA += $(_FDLIBM_FLAGS)
 
 else

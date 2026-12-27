@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Chores
+- Bumped the `bclibc` submodule from `v2.2.1` (e0f9da2) to ab68dd7 (bclibc main, 130 commits later). `tiny_bclibc` changes in it:
+  exact canted-frame zero and max-range searches, absolute-altitude atmosphere in the rows (`density_ratio` of a row at a non-zero
+  altitude), time rows end at the range limit, Ridder-only zero entries, vacuum / gravity validation. The existing tests print the same
+  results before and after (natmod x64 and FFI, `tests/test_bclibc.py` / `tests/test_ffi.py`: 19 PASS, 0 FAIL both).
+
+### Fixed
+- natmod: the new core calls `asinf` and `hypotf`; the fdlibm link routes (x64, x86, RISC-V, Xtensa) had neither (`LinkError: undefined
+  symbol: hypotf, asinf`). `asinfacosf.c` is added to the fdlibm sources and `src/math_shim.c` provides `hypotf` (also on RISC-V and
+  Xtensa, which now build `math_shim.c`; verified on x64 only). ARM links newlib, which has both.
+- ffimod: `Request` keeps the range limit and step in `real_t` (as the C struct) instead of float32. A 25 m limit with a 5 m step
+  lost the row at the limit in the double-precision build (5 rows, not 6), because `5 * float32(step) > float32(limit)`.
+  Regression test in `tests/test_ffi.py`.
+
+### Tests
+- `tests/test_convergence.py`: the shared bclibc convergence fixture (`bclibc/tests/convergence/convergence.json`, schema 1) run through
+  the Python API with an explicit support matrix (only Tsitouras, no Ridder-only zero ops), strict-xfail registry of known
+  disagreements, double-precision FFI build as the gate, single-precision builds reported only. See the header of the file.
+
+### CI
+- `natmod.yml`: the x64 test leg builds `libtiny_bclibc.so` and runs the convergence test (CPython and, if the host has `ffi`,
+  MicroPython) and `tests/test_ffi.py`; the path filter now includes `ffimod/`, `src/` and `tests/`.
+
 ## [2.0.0-beta.9] - 2026-11-21
 
 ### Chores
