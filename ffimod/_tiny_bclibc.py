@@ -519,7 +519,15 @@ def Request(
     s.range_step_ft = range_step_ft
     s.time_step = time_step
     s.filter_flags = filter_flags
-    cap = int(range_limit_ft / range_step_ft) + 64
+    # rows: the start row (always written), a range row per step and / or a time row per time step, the event rows and the
+    # terminal row of a flight stopped on a limit -- the +64 covers the last three.  No step at all (range_step_ft = 0 and
+    # time_step = 0: only the start row, the events and the terminal row) must not divide by zero; the time schedule is sized
+    # for 20 s of flight (the FFI backend grows the buffer by itself when a flight is longer, the others report the overflow).
+    cap = 64
+    if range_step_ft > 0:
+        cap += int(range_limit_ft / range_step_ft)
+    if time_step > 0:
+        cap += int(20.0 / time_step)
     traj = bytearray(cap * _TRAJ_DATA_SIZE)
     return _Request(buf, s, traj)
 

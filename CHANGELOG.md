@@ -13,7 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`tiny_bclibc_find_zero_angle_ridder` / `_find_zero_point_ridder`, no Newton step, no altitude-limit lift; a target beyond the
   maximum range raises `ValueError`). `find_zero_angle` / `zero_point` are unchanged (Newton with Ridder fallback).
 
+### Changed
+- `integrate` / `integrate_stream` (bclibc #68, all backends): a flight stopped on a limit now ends with the terminal row (flag 0,
+  at the event; `steep_down_45` 6 rows, `min_velocity_stop` 10 rows in the convergence fixture) and the start row is always
+  recorded (flag 0 when neither a range step nor a time step is requested; it used to be dropped). The stream callback gets the
+  terminal row last. No wrapper adds or removes a row.
+- `Request(...)` (ffimod and natmod / usermod facades): `range_step_ft=0` no longer raises `ZeroDivisionError` (only the start,
+  event and terminal rows, or a time schedule sized for 20 s of flight, are reserved).
+
+### Tests
+- `tests/test_convergence.py`: the `tiny-no-terminal-row` strict-xfail finding is removed (`FINDINGS` is empty): 209 supported cases
+  pass, 0 xfail, 4 lofted skipped (CPython and MicroPython, FFI double precision).
+- `tests/test_bclibc.py`: start row / terminal row checks (limit stop, stream, range limit without terminal row, no-step table).
+
 ### Chores
+- Bumped the `bclibc` submodule from 6d62dbd to 8b49e3f (bclibc main: #68 tiny `integrate` / `integrate_stream` emit the terminal row of a
+  limit stop and always the start row).
 - Bumped the `bclibc` submodule from ab68dd7 to 6d62dbd (bclibc main: #64 adaptive engines end a flight at the limit event, #65 raw
   `mach` of `tiny_bclibc` is the speed of sound, #66 rows of one step in time order with flags ALL, #67 ZERO_DOWN root kept at the end of
   a truncated step; `tiny_bclibc_find_apex` returns status 5 for a barrel elevation <= 0). `find_apex` of every backend raises

@@ -888,6 +888,13 @@ total, stop_reason = bc.integrate_stream(shot, req, on_row)
 
 ### `integrate` vs `integrate_stream`
 
+**Rows of a flight** (the same in `integrate` and `integrate_stream`, and the same as the C++ `bclibc` filter): the start row is
+always the first row (`T_FLAG` = `TRAJ_FLAG_RANGE` when a range / time step is requested, else 0 — with neither step the table is
+the start row and the event rows only). A flight that ends on a limit (minimum velocity, minimum altitude, maximum drop; reason
+other than "range reached") ends with a terminal row of its own, `T_FLAG` 0, at the event; a flight that reaches `range_limit_ft`
+has none. The row count therefore is `1 + steps + events (+ 1 terminal row)`; `Request` sizes its buffer with 64 spare rows for
+the events and the terminal row, and `range_step_ft=0` / `time_step=0` are valid (no division by zero).
+
 |                           | `integrate`                                              | `integrate_stream`                                                  |
 | ------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------- |
 | Returns                   | `(list[tuple], reason)`                                  | `(total_count, reason)`                                             |

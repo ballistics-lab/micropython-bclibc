@@ -165,34 +165,12 @@ RAW_KEYS = {
 # `proof` must show, from the numbers themselves, that the finding (and nothing else) explains the mismatch; without it the
 # mismatch stays unexplained and fails.
 #
-# At bclibc 6d62dbd the flight itself ends AT the event (#64), the flagged rows of one step are in time order (#66) and the raw
-# `mach` is the speed of sound (#65): those findings and the consumer-side adaptation are gone.  One finding is left.
+# At bclibc 8b49e3f the flight itself ends AT the event (#64), the flagged rows of one step are in time order (#66), the raw
+# `mach` is the speed of sound (#65) and tiny_bclibc_integrate writes the terminal row of a limit stop itself (#68): all findings
+# and consumer-side adaptations are gone; the list is empty.
 
 
-def _terminal_row_missing(actual, case, doc):
-    """tiny returned the rows of the spec except its last one, which is the terminal row (flag 0) of a limit stop."""
-    exp = case["expected"]["rows"]
-    got = actual["rows"]
-    if len(got) != len(exp) - 1 or exp[-1]["flag"] != 0:
-        return False
-    out = []
-    compare({"rows": got}, {"rows": exp[:-1]}, "", doc, doc["tolerances"][case["tolerance"]], out)
-    return not out
-
-
-FINDINGS = [
-    (
-        "tiny-no-terminal-row",
-        "a flight that ends on cMinimumAltitude / cMinimumVelocity ends the spec's table with a terminal row (flag 0) at the event "
-        "(steep_down_45: 1.0625 s, -1500.4 ft; min_velocity_stop: 1.58875 s, 1199.93 fps). Since bclibc #64 tiny_bclibc stops AT "
-        "the event too and every other row is the spec's, but tiny_bclibc_integrate still writes NO terminal row (5 rows vs 6, "
-        "9 vs 10; reason 4 / 2): the terminal state is only out_final_raw of tiny_bclibc_integrate_stream (the C identity test "
-        "pops bclibc's terminal row before comparing)",
-        lambda c: c["op"] == "integrate" and c["shot"] in ("steep_down_45", "min_velocity_stop") and c["tolerance"] == "adaptive",
-        lambda path: path.startswith(".rows"),
-        _terminal_row_missing,
-    ),
-]
+FINDINGS = []
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
