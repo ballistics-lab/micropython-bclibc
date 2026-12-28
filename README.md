@@ -16,7 +16,8 @@ MicroPython — choose the one that fits your target and deployment constraints:
 | **FFI** (`libtiny_bclibc.so`) | `ffimod/`  | any unix port arch                             | `import _tiny_bclibc` from `ffimod/`  |
 
 All three expose the same Python API: `Shot`, `Request`, `Wind`, `Config`,
-`integrate`, `integrate_stream`, `find_zero_angle`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`,
+`integrate`, `integrate_stream`, `find_zero_angle`, `find_zero_angle_ridder`, `zero_point`, `zero_point_ridder`, `zero`, `aim`,
+`fire`, `find_apex`, `find_max_range`,
 and all flag / index constants.
 
 ---
@@ -651,8 +652,8 @@ Both skip automatically on 32-bit platforms (pointer size ≠ 8 bytes).
 
 `ffimod/_tiny_bclibc.py` supports both `single` and `double` precision via
 `MP_BCLIBC_PRECISION` and provides the same API as the natmod: `Shot`, `Request`,
-`Wind`, `Config`, `integrate`, `integrate_stream`, `find_zero_angle`, `zero`, `aim`, `fire`, `find_apex`,
-`find_max_range`, and all flag / index constants.
+`Wind`, `Config`, `integrate`, `integrate_stream`, `find_zero_angle`, `find_zero_angle_ridder`, `zero_point`,
+`zero_point_ridder`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, and all flag / index constants.
 
 ## Test (QEMU — Cortex-M3 / armv7m)
 
@@ -719,7 +720,11 @@ def on_point(row):
 total, stop_reason = bc.integrate_stream(shot, req, on_point)
 
 # ── Zero-angle search ─────────────────────────────────────────────────────────
-elevation_rad = bc.find_zero_angle(shot, zero_distance_ft)
+elevation_rad = bc.find_zero_angle(shot, zero_distance_ft)          # Newton, Ridder fallback
+elevation_rad = bc.find_zero_angle_ridder(shot, zero_distance_ft)   # Ridder only (bclibc/py_ballisticcalc find_zero_angle);
+#   a target beyond the maximum range raises ValueError (the Newton search above still returns an angle)
+angle_rad, point = bc.zero_point(shot, zero_distance_ft)            # + the terminal trajectory row
+angle_rad, point = bc.zero_point_ridder(shot, zero_distance_ft)
 
 # ── High-level calculator helpers ────────────────────────────────────────────
 elevation_rad = bc.zero(shot, zero_distance_ft)
@@ -735,7 +740,7 @@ raw, full = bc.integrate_at(shot, bc.INTERP_POS_X, distance_ft)
 # full: same 16-tuple as integrate() rows
 
 # ── Apex ──────────────────────────────────────────────────────────────────────
-apex = bc.find_apex(shot)   # → single trajectory row 16-tuple
+apex = bc.find_apex(shot)   # → single trajectory row 16-tuple; ValueError (status 5, invalid argument) if barrel_elevation <= 0
 
 # ── Trajectory flag constants ─────────────────────────────────────────────────
 tiny_bclibc.TRAJ_FLAG_NONE       # 0
@@ -882,6 +887,13 @@ total, stop_reason = bc.integrate_stream(shot, req, on_row)
 ```
 
 ### `integrate` vs `integrate_stream`
+
+**Rows of a flight** (the same in `integrate` and `integrate_stream`, and the same as the C++ `bclibc` filter): the start row is
+always the first row (`T_FLAG` = `TRAJ_FLAG_RANGE` when a range / time step is requested, else 0 — with neither step the table is
+the start row and the event rows only). A flight that ends on a limit (minimum velocity, minimum altitude, maximum drop; reason
+other than "range reached") ends with a terminal row of its own, `T_FLAG` 0, at the event; a flight that reaches `range_limit_ft`
+has none. The row count therefore is `1 + steps + events (+ 1 terminal row)`; `Request` sizes its buffer with 64 spare rows for
+the events and the terminal row, and `range_step_ft=0` / `time_step=0` are valid (no division by zero).
 
 |                           | `integrate`                                              | `integrate_stream`                                                  |
 | ------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------- |

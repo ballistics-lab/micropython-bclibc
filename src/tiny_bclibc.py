@@ -73,6 +73,8 @@ try:
         integrate_stream as _integrate_stream,
         find_zero_angle as _find_zero_angle,
         zero_point as _zero_point,
+        find_zero_angle_ridder as _find_zero_angle_ridder,
+        zero_point_ridder as _zero_point_ridder,
         find_apex as _find_apex,
         find_max_range as _find_max_range,
         build_multibc as _build_multibc,
@@ -109,6 +111,8 @@ except ImportError:
     _integrate_stream = integrate_stream
     _find_zero_angle = find_zero_angle
     _zero_point = zero_point
+    _find_zero_angle_ridder = find_zero_angle_ridder
+    _zero_point_ridder = zero_point_ridder
     _find_apex = find_apex
     _find_max_range = find_max_range
     _build_multibc = build_multibc
@@ -180,6 +184,7 @@ __all__ = [
     "find_apex",
     "find_max_range",
     "find_zero_angle",
+    "find_zero_angle_ridder",
     "fire",
     "integrate",
     "integrate_at",
@@ -187,6 +192,7 @@ __all__ = [
     "version",
     "zero",
     "zero_point",
+    "zero_point_ridder",
 ]
 
 _NaN = float("nan")
@@ -427,7 +433,15 @@ def Request(
     s.range_step_ft = range_step_ft
     s.time_step = time_step
     s.filter_flags = filter_flags
-    cap = int(range_limit_ft / range_step_ft) + 64
+    # rows: the start row (always written), a range row per step and / or a time row per time step, the event rows and the
+    # terminal row of a flight stopped on a limit -- the +64 covers the last three.  No step at all (range_step_ft = 0 and
+    # time_step = 0: only the start row, the events and the terminal row) must not divide by zero; the time schedule is sized
+    # for 20 s of flight (the FFI backend grows the buffer by itself when a flight is longer, the others report the overflow).
+    cap = 64
+    if range_step_ft > 0:
+        cap += int(range_limit_ft / range_step_ft)
+    if time_step > 0:
+        cap += int(20.0 / time_step)
     traj = bytearray(cap * _TRAJ_DATA_SIZE)
     return _Request(buf, s, traj)
 
@@ -454,6 +468,20 @@ def find_zero_angle(shot, dist_ft):
 def zero_point(shot, dist_ft):
     """Return the solver's (zero angle, terminal trajectory point)."""
     return _zero_point(shot.buf, shot.holder, dist_ft)
+
+
+def find_zero_angle_ridder(shot, dist_ft):
+    """Zero angle (rad) by the Ridder-only search (no Newton step, no altitude-limit lift).
+
+    A target beyond the maximum range, or a start below ``minimum_altitude``, raises ValueError
+    (the Newton-first :func:`find_zero_angle` still returns an angle there).
+    """
+    return _find_zero_angle_ridder(shot.buf, shot.holder, dist_ft)
+
+
+def zero_point_ridder(shot, dist_ft):
+    """Ridder-only counterpart of :func:`zero_point`: ``(zero angle, terminal trajectory point)``."""
+    return _zero_point_ridder(shot.buf, shot.holder, dist_ft)
 
 
 def zero(shot, dist_ft):

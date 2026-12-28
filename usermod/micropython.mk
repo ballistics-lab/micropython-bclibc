@@ -38,6 +38,7 @@ endif
 # Source lives one level up in src/ — relative to  so
 # py.mk's PATHFIX strips the USER_C_MODULES prefix and build path is sane.
 SRC_USERMOD_C += $(USERMOD_DIR)/../src/tiny_bclibc_mp.c
+SRC_USERMOD_C += $(USERMOD_DIR)/../src/hypotf_shim.c
 
 CFLAGS_USERMOD += \
     -I$(USERMOD_DIR)/../bclibc/tiny_bclibc/include \

@@ -427,6 +427,56 @@ try:
 except Exception as ex:
     _fail("find_apex", ex)
 
+# -- find_apex status 5 (bclibc #67): a barrel elevation <= 0 is an invalid argument -----------------------
+# tiny_bclibc_find_apex returns TINY_BCLIBC_ERR_INVALID_ARG (it returned OK / runtime before); every wrapper raises
+# ValueError for it, as for the other invalid-argument statuses.
+print("\n--- find_apex rejects barrel elevation <= 0 ---")
+for _el in (0.0, -0.01):
+    try:
+        bc.find_apex(
+            Shot(
+                bc=0.310,
+                weight_grain=168.0,
+                diameter_inch=0.308,
+                length_inch=1.2,
+                muzzle_velocity_fps=2750.0,
+                sight_height_ft=0.125,
+                twist_inch=11.0,
+                barrel_elevation_rad=_el,
+                drag_type=DRAG_G7,
+            )
+        )
+        _fail("find_apex elevation {}".format(_el), "no error for an elevation <= 0")
+    except ValueError as ex:
+        _pass("find_apex elevation {} -> ValueError: {}".format(_el, ex))
+    except Exception as ex:
+        _fail("find_apex elevation {}".format(_el), "expected ValueError, got {!r}".format(ex))
+
+# -- Ridder-only zero searches (tiny_bclibc_find_zero_angle_ridder / _find_zero_point_ridder) ---------------
+print("\n--- find_zero_angle_ridder / zero_point_ridder (300 m zero) ---")
+try:
+    _ra = bc.find_zero_angle_ridder(SHOT, ZERO_DIST_FT)
+    if abs(_ra - _ZERO_300M_REF) > _ZERO_300M_TOL:
+        _fail("find_zero_angle_ridder value", "expected ~{:.6f} rad, got {:.6f} rad".format(_ZERO_300M_REF, _ra))
+    else:
+        _pass("find_zero_angle_ridder elev_rad={:.6f}".format(_ra))
+    _za, _zp = bc.zero_point_ridder(SHOT, ZERO_DIST_FT)
+    if abs(_za - _ZERO_300M_REF) > _ZERO_300M_TOL or abs(_zp[1] - ZERO_DIST_FT) > 1e-2:
+        _fail("zero_point_ridder", "angle {:.6f} rad, point at {:.3f} ft (want {:.3f})".format(_za, _zp[1], ZERO_DIST_FT))
+    else:
+        _pass("zero_point_ridder elev_rad={:.6f}  point_dist_ft={:.3f}".format(_za, _zp[1]))
+except Exception as ex:
+    _fail("find_zero_angle_ridder / zero_point_ridder", ex)
+
+# the Ridder-only search takes no Newton shortcut: a target beyond the maximum range is an error (ValueError)
+try:
+    bc.find_zero_angle_ridder(SHOT, 1.0e7)
+    _fail("find_zero_angle_ridder out of range", "no error for a target of 1e7 ft")
+except ValueError as ex:
+    _pass("find_zero_angle_ridder out of range -> ValueError: {}".format(ex))
+except Exception as ex:
+    _fail("find_zero_angle_ridder out of range", "expected ValueError, got {!r}".format(ex))
+
 # -- integrate_at --------------------------------------------------------------
 print("\n--- integrate_at (POS_X = 1000 ft) ---")
 try:
@@ -657,6 +707,70 @@ try:
         _pass("integrate 3 km — {} rows  peak~{} B".format(len(rows_3km), peak))
 except Exception as ex:
     _fail("RAM integrate 3 km", ex)
+
+# -- start row and terminal row (bclibc #68) -----------------------------------
+# integrate / integrate_stream always record the start row (flag 0 when no range / time step is asked for) and end a flight
+# stopped on a limit (here cMinimumVelocity) with a terminal row of its own, flag 0, at the event.  A flight that reaches the
+# range limit has no terminal row.  A wrapper that appended the row itself, or dropped the start row, fails here.
+print("\n--- start row / terminal row ---")
+_TERM_MIN_VELOCITY = 2  # TINY_BCLIBC_TERM_MINIMUM_VELOCITY_REACHED
+_TERM_RANGE = 1  # TINY_BCLIBC_TERM_TARGET_RANGE_REACHED
+_LIM = 1500.0
+try:
+    shot_lim = Shot(
+        bc=0.310, weight_grain=168.0, diameter_inch=0.308, length_inch=1.2, muzzle_velocity_fps=2750.0,
+        sight_height_ft=0.125, twist_inch=11.0, drag_type=DRAG_G7, config=Config(minimum_velocity=_LIM),
+    )
+    req_lim = Request(range_limit_ft=20000.0, range_step_ft=300.0, filter_flags=bc.TRAJ_FLAG_RANGE)
+    rows_l, reason_l = bc.integrate(shot_lim, req_lim)
+    last, prev = rows_l[-1], rows_l[-2]
+    flags = [r[bc.T_FLAG] for r in rows_l]
+    ok = (
+        reason_l == _TERM_MIN_VELOCITY
+        and flags[0] == bc.TRAJ_FLAG_RANGE
+        and flags[-1] == 0
+        and all(f == bc.TRAJ_FLAG_RANGE for f in flags[:-1])
+        and last[bc.T_TIME] > prev[bc.T_TIME]
+        and last[bc.T_DISTANCE] > prev[bc.T_DISTANCE]
+        and abs(last[bc.T_VELOCITY] - _LIM) < 1.0
+        and prev[bc.T_VELOCITY] > _LIM
+    )
+    if ok:
+        _pass("limit stop: {} rows, terminal row flag 0 at v={:.2f} fps, reason {}".format(len(rows_l), last[bc.T_VELOCITY], reason_l))
+    else:
+        _fail("limit stop terminal row", "reason={} flags={} last={} prev={}".format(reason_l, flags, last, prev))
+    got = []
+    total_l, reason_s = bc.integrate_stream(shot_lim, req_lim, lambda r: got.append(r) and False)
+    if total_l == len(rows_l) and reason_s == reason_l and got[-1][bc.T_FLAG] == 0 and got[-1][bc.T_TIME] == last[bc.T_TIME]:
+        _pass("limit stop: integrate_stream delivers the terminal row last (total={})".format(total_l))
+    else:
+        _fail("limit stop stream", "total={} rows={} reason={}/{}".format(total_l, len(rows_l), reason_s, reason_l))
+    rows_r, reason_r = bc.integrate(SHOT, Request(range_limit_ft=600.0, range_step_ft=300.0, filter_flags=bc.TRAJ_FLAG_RANGE))
+    if reason_r == _TERM_RANGE and len(rows_r) == 3 and rows_r[-1][bc.T_FLAG] == bc.TRAJ_FLAG_RANGE:
+        _pass("range limit: 3 rows, no terminal row (the last one is the range row)")
+    else:
+        _fail("range limit rows", "reason={} flags={}".format(reason_r, [r[bc.T_FLAG] for r in rows_r]))
+    # no range step, no time step: only the start row (flag 0) and, on a limit stop, the terminal row
+    req0 = Request(range_limit_ft=20000.0, range_step_ft=0.0, time_step=0.0, filter_flags=0)
+    rows_0, reason_0 = bc.integrate(shot_lim, req0)
+    if (
+        reason_0 == _TERM_MIN_VELOCITY
+        and len(rows_0) == 2
+        and rows_0[0][bc.T_TIME] == 0.0
+        and rows_0[0][bc.T_FLAG] == 0
+        and rows_0[1][bc.T_FLAG] == 0
+        and abs(rows_0[1][bc.T_VELOCITY] - _LIM) < 1.0
+    ):
+        _pass("no step: start row + terminal row (2 rows)")
+    else:
+        _fail("no step rows", "reason={} rows={}".format(reason_0, rows_0))
+    rows_00, reason_00 = bc.integrate(SHOT, Request(range_limit_ft=300.0, range_step_ft=0.0, filter_flags=0))
+    if reason_00 == _TERM_RANGE and len(rows_00) == 1 and rows_00[0][bc.T_TIME] == 0.0 and rows_00[0][bc.T_FLAG] == 0:
+        _pass("no step, range limit: the start row only")
+    else:
+        _fail("no step start row", "reason={} rows={}".format(reason_00, rows_00))
+except Exception as ex:
+    _fail("start row / terminal row", ex)
 
 print("\n=== done ===")
 if _failures:

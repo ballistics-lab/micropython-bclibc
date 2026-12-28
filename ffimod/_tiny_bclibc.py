@@ -86,7 +86,7 @@ __all__ = [
     "SHOT_HOLDER_SIZE", "TRAJ_DATA_SIZE",
     "Wind", "Config", "Shot", "Request",
     "version", "integrate", "integrate_at", "integrate_stream",
-    "find_zero_angle", "zero_point", "zero", "aim", "fire",
+    "find_zero_angle", "find_zero_angle_ridder", "zero_point", "zero_point_ridder", "zero", "aim", "fire",
     "find_apex", "find_max_range", "build_multibc", "MultiBC",
     "bench_lat_dp", "bench_lat_sp", "bench_thr_dp", "bench_thr_sp",
     "bench_peak_dp", "bench_peak_sp", "bench",
@@ -123,6 +123,8 @@ _f_at       = _lib.func("i", "tiny_bclibc_integrate_at",      "Pi" + _R + "PP")
 _f_apex     = _lib.func("i", "tiny_bclibc_find_apex",         "PP")
 _f_zero     = _lib.func("i", "tiny_bclibc_find_zero_angle",   "P" + _R + "P")
 _f_zero_point = _lib.func("i", "tiny_bclibc_find_zero_point", "P" + _R + "P")
+_f_zero_ridder = _lib.func("i", "tiny_bclibc_find_zero_angle_ridder", "P" + _R + "P")
+_f_zero_point_ridder = _lib.func("i", "tiny_bclibc_find_zero_point_ridder", "P" + _R + "P")
 _f_maxrange = _lib.func("i", "tiny_bclibc_find_max_range",    "P" + _R + _R + "PP")
 _f_err      = _lib.func("s", "tiny_bclibc_last_error",        "")
 
@@ -288,7 +290,7 @@ _SHOT_SIZE    = 100
 _WIND_SIZE    = 16
 _DRAG_SIZE    = 8
 _CFG_SIZE     = 28
-_REQ_SIZE     = 16
+_REQ_SIZE     = _REQ_C_SIZE   # the Request buffer IS the C TrajectoryRequest struct (real_t wide), see _REQ_DESC
 _SHOT_HOLDER_SIZE = 1       # not used; kept for API compatibility
 _TRAJ_DATA_SIZE   = _TRAJ_C_SIZE  # rows in req.traj match C struct size
 
@@ -305,11 +307,16 @@ _I32 = uctypes.INT32
 _U8  = uctypes.UINT8
 _U16 = uctypes.UINT16
 
+# Request is kept in real_t, not float32 like Shot/Wind/Config: a float32 range limit and range step are rounded
+# independently, so a limit that is a whole multiple of the step (25 m, step 5 m) can end up *below* k * step and the row at
+# the limit is silently dropped (5 rows instead of 6 in the double-precision build; tests/test_convergence.py,
+# close_range_10m).  With the C layout the limit and step reach the core exactly as the caller gave them.
+_REQ_F = _F32 if _SP else uctypes.FLOAT64
 _REQ_DESC = {
-    "range_limit_ft": _F32 | 0,
-    "range_step_ft":  _F32 | 4,
-    "time_step":      _F32 | 8,
-    "filter_flags":   _I32 | 12,
+    "range_limit_ft": _REQ_F | 0,
+    "range_step_ft":  _REQ_F | _RS,
+    "time_step":      _REQ_F | (2 * _RS),
+    "filter_flags":   _I32 | (3 * _RS),
 }
 _SHOT_PROPS_DESC = {
     "bc":                   _F32 | 0,
@@ -512,7 +519,15 @@ def Request(
     s.range_step_ft = range_step_ft
     s.time_step = time_step
     s.filter_flags = filter_flags
-    cap = int(range_limit_ft / range_step_ft) + 64
+    # rows: the start row (always written), a range row per step and / or a time row per time step, the event rows and the
+    # terminal row of a flight stopped on a limit -- the +64 covers the last three.  No step at all (range_step_ft = 0 and
+    # time_step = 0: only the start row, the events and the terminal row) must not divide by zero; the time schedule is sized
+    # for 20 s of flight (the FFI backend grows the buffer by itself when a flight is longer, the others report the overflow).
+    cap = 64
+    if range_step_ft > 0:
+        cap += int(range_limit_ft / range_step_ft)
+    if time_step > 0:
+        cap += int(20.0 / time_step)
     traj = bytearray(cap * _TRAJ_DATA_SIZE)
     return _Request(buf, s, traj)
 
@@ -597,13 +612,8 @@ def _build_props(shot_buf):
 
 
 def _pack_req_c(req):
-    """Convert Request (float32 buf) → TINY_BCLIBC_TrajectoryRequest C struct."""
-    limit, step, tstep = struct.unpack_from("<3f", req.buf, 0)
-    flags = struct.unpack_from("<i", req.buf, 12)[0]
-    req_c = bytearray(_REQ_C_SIZE)
-    struct.pack_into("<3" + _R, req_c, 0, float(limit), float(step), float(tstep))
-    struct.pack_into("<i", req_c, 3 * _RS, flags)
-    return req_c
+    """Request buffer -> TINY_BCLIBC_TrajectoryRequest C struct (same layout, see _REQ_DESC)."""
+    return bytearray(req.buf)
 
 
 def _parse_traj(buf, idx=0):
@@ -689,6 +699,26 @@ def zero_point(shot, dist_ft):
     rc = _f_zero_point(props_c, float(dist_ft), out)
     if rc != 0:
         raise ValueError("zero_point rc={}: {}".format(rc, _f_err()))
+    return struct.unpack_from("<" + _R, out)[0], _parse_traj_at(out, _RS)
+
+
+def find_zero_angle_ridder(shot, dist_ft):
+    """Zero angle (rad) by the Ridder-only search (no Newton step, no altitude-limit lift)."""
+    props_c, _alive = _build_props(shot.buf)
+    out = bytearray(_RS)
+    rc = _f_zero_ridder(props_c, float(dist_ft), out)
+    if rc != 0:
+        raise ValueError("find_zero_angle_ridder rc={}: {}".format(rc, _f_err()))
+    return struct.unpack_from("<" + _R, out)[0]
+
+
+def zero_point_ridder(shot, dist_ft):
+    """Ridder-only counterpart of zero_point(): (zero angle, terminal trajectory point)."""
+    props_c, _alive = _build_props(shot.buf)
+    out = bytearray(_RS + _TRAJ_C_SIZE)
+    rc = _f_zero_point_ridder(props_c, float(dist_ft), out)
+    if rc != 0:
+        raise ValueError("zero_point_ridder rc={}: {}".format(rc, _f_err()))
     return struct.unpack_from("<" + _R, out)[0], _parse_traj_at(out, _RS)
 
 
