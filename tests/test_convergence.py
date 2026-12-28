@@ -79,9 +79,10 @@ METHODS = {
 }
 
 # (op -> reason, or None = supported).  `find_zero_angle` / `find_zero_point` of the fixture are the Ridder-only searches
-# (with `lofted`); the C library has tiny_bclibc_find_zero_angle_ridder / _find_zero_point_ridder, but neither
-# src/tiny_bclibc.py nor ffimod/_tiny_bclibc.py exposes them (`find_zero_angle` of the wrapper is the Newton search with
-# Ridder fallback, i.e. the fixture's `zero_angle` op).  Not substituted: a different search is a different case.
+# (params `lofted`): run through the wrapper's find_zero_angle_ridder / zero_point_ridder (tiny_bclibc_find_zero_angle_ridder
+# / _find_zero_point_ridder; the wrapper's find_zero_angle / zero_point are the Newton-first searches = the fixture's
+# `zero_angle` / `zero_point` ops).  tiny_bclibc has no lofted search: a case with `lofted` true is an explicit skip, see
+# case_skip_reason.
 OPS = {
     "integrate": None,
     "integrate_raw_at": None,
@@ -89,9 +90,19 @@ OPS = {
     "find_max_range": None,
     "zero_angle": None,
     "zero_point": None,
-    "find_zero_angle": "Ridder-only search (+ lofted) is not exposed by the Python API (C: tiny_bclibc_find_zero_angle_ridder)",
-    "find_zero_point": "Ridder-only search (+ lofted) is not exposed by the Python API (C: tiny_bclibc_find_zero_point_ridder)",
+    "find_zero_angle": None,
+    "find_zero_point": None,
 }
+LOFTED_REASON = "tiny_bclibc has no lofted zero search (only the low trajectory: tiny_bclibc_find_zero_*_ridder)"
+
+
+def case_skip_reason(case):
+    """Why this case is not run on tiny_bclibc (None = it is)."""
+    if case["method"] != "tsitouras":
+        return METHODS[case["method"]]
+    if case["op"] in ("find_zero_angle", "find_zero_point") and case["params"].get("lofted"):
+        return LOFTED_REASON
+    return OPS[case["op"]]
 
 # Shot options.  Every option of the fixture's 24 shots is expressible through the API (look angle, cant, relative angle /
 # hold, winds with segments, custom drag, left twist, vacuum, altitude, config gravity / minimum velocity, powder
@@ -108,6 +119,28 @@ CONFIG_KEYS = {
     "cMaxIterations": "max_iterations",
     "cGravityConstant": "gravity_constant",
     "cMinimumAltitude": "minimum_altitude",
+}
+
+# Every public callable of the wrapper, each with its place in the matrix.  check_matrix fails on a public callable that is not
+# here (a new search / integrator / lofted variant = a new operation the matrix has to decide on: add it to OPS / METHODS and
+# run_case, or to this set with a reason) and on one that disappeared.  Helpers that are not operations of the fixture:
+# `zero` / `aim` / `fire` (built on zero_point / integrate), `integrate_stream` (the same integrator, a callback per row),
+# MultiBC / build_multibc (drag tables), Config / Shot / Request / Wind (constructors), bench* (FLOPS loops), version.
+API_OPS = {
+    "integrate",
+    "integrate_at",
+    "integrate_stream",
+    "find_apex",
+    "find_max_range",
+    "find_zero_angle",  # Newton search with Ridder fallback = the fixture's `zero_angle`
+    "zero_point",  # = `zero_point`
+    "find_zero_angle_ridder",  # = `find_zero_angle`
+    "zero_point_ridder",  # = `find_zero_point`
+}
+API_HELPERS = {
+    "zero", "aim", "fire", "version", "build_multibc", "MultiBC", "Config", "Shot", "Request", "Wind",
+    "bench", "bench_lat_dp", "bench_lat_sp", "bench_thr_dp", "bench_thr_sp", "bench_peak_dp", "bench_peak_sp",
+    "const",  # leaked by the merged natmod facade (micropython.const), not API
 }
 
 # key of `integrate_raw_at` -> the module's INTERP_* constant name
@@ -131,6 +164,9 @@ RAW_KEYS = {
 #   id, reason, applies(case) -> bool, covers(mismatch_path) -> bool, proof(actual, case, doc) -> bool
 # `proof` must show, from the numbers themselves, that the finding (and nothing else) explains the mismatch; without it the
 # mismatch stays unexplained and fails.
+#
+# At bclibc 6d62dbd the flight itself ends AT the event (#64), the flagged rows of one step are in time order (#66) and the raw
+# `mach` is the speed of sound (#65): those findings and the consumer-side adaptation are gone.  One finding is left.
 
 
 def _terminal_row_missing(actual, case, doc):
@@ -144,36 +180,17 @@ def _terminal_row_missing(actual, case, doc):
     return not out
 
 
-def _rows_in_time_order_match(actual, case, doc):
-    """Sorted by time (stable) the rows are the spec's: only the order of flagged rows within one step differs."""
-    got = sorted(actual["rows"], key=lambda r: r["time"])
-    out = []
-    compare({"rows": got}, case["expected"], "", doc, doc["tolerances"][case["tolerance"]], out)
-    return not out
-
-
 FINDINGS = [
     (
-        "adaptive-stop-overshoot",
-        "a flight that ends on cMinimumAltitude / cMinimumVelocity is decided at the end of the last accepted (large) "
-        "adaptive step; the spec stops within one small step of the limit and ends the table with a terminal row (flag 0). "
-        "bclibc's tsitouras/dopri/rkck carry the last row to the step end (1.19 s vs 1.0625 s); tiny_bclibc stops at the same "
-        "place but emits NO terminal row (5 rows vs 6, 9 vs 10; reason 4 / 2 returned)",
+        "tiny-no-terminal-row",
+        "a flight that ends on cMinimumAltitude / cMinimumVelocity ends the spec's table with a terminal row (flag 0) at the event "
+        "(steep_down_45: 1.0625 s, -1500.4 ft; min_velocity_stop: 1.58875 s, 1199.93 fps). Since bclibc #64 tiny_bclibc stops AT "
+        "the event too and every other row is the spec's, but tiny_bclibc_integrate still writes NO terminal row (5 rows vs 6, "
+        "9 vs 10; reason 4 / 2): the terminal state is only out_final_raw of tiny_bclibc_integrate_stream (the C identity test "
+        "pops bclibc's terminal row before comparing)",
         lambda c: c["op"] == "integrate" and c["shot"] in ("steep_down_45", "min_velocity_stop") and c["tolerance"] == "adaptive",
         lambda path: path.startswith(".rows"),
         _terminal_row_missing,
-    ),
-    (
-        "tiny-flag-row-order",
-        "tiny_bclibc emits the rows of one adaptive step in a fixed order (range row, then apex row), not in flight order: "
-        "with flags ALL (31) the apex row (t 0.0894 s, 273 ft) follows the 100 m range row (t 0.1088 s, 328 ft). The set of "
-        "rows and every number are the spec's; sorted by time they match",
-        lambda c: c["op"] == "integrate"
-        and c["params"]["flags"] == 31
-        and c["shot"] in ("rifle223_g1_short", "custom_drag_table")
-        and c["tolerance"] == "adaptive",
-        lambda path: path.startswith(".rows"),
-        _rows_in_time_order_match,
     ),
 ]
 
@@ -315,22 +332,23 @@ def run_case(bc, shot, case):
     if op == "zero_point":
         a, t = bc.zero_point(shot, p["distance_m"] / FT)
         return {"zero_angle": float(a), "row": row_dict(bc, t)}
+    if op == "find_zero_angle":
+        return {"zero_angle": float(bc.find_zero_angle_ridder(shot, p["distance_m"] / FT))}
+    if op == "find_zero_point":
+        a, t = bc.zero_point_ridder(shot, p["distance_m"] / FT)
+        return {"zero_angle": float(a), "row": row_dict(bc, t)}
     if op == "integrate_raw_at":
         raw, t = bc.integrate_at(shot, getattr(bc, RAW_KEYS[p["key"]]), p["value"])
-        # BaseTrajData as a tuple: (time, px, py, pz, vx, vy, vz, mach), raw ft, s, ft/s.  Its last field is, in tiny_bclibc
-        # as in bclibc's C++ BCLIBC_BaseTrajData ("Mach number"), a Mach NUMBER (of the air-relative speed); the fixture's
-        # raw `mach` is the speed of sound in ft/s (the spec's BaseTrajData.mach).  It is taken from the row returned by the
-        # same call, whose velocity / mach are both ground-speed based: sound speed = row.velocity / row.mach.  (|v| / raw
-        # mach would be wrong with a wind that has a down-range component: raw mach uses v - wind.)
-        row = row_dict(bc, t)
+        # BaseTrajData as a tuple: (time, px, py, pz, vx, vy, vz, mach), raw ft, s, ft/s.  Since bclibc #65 its last field is
+        # the SPEED OF SOUND in ft/s (the spec's BaseTrajData.mach, the fixture's raw.mach), like the full core: used as is.
         return {
             "raw": {
                 "time": float(raw[0]),
                 "position": [float(raw[1]), float(raw[2]), float(raw[3])],
                 "velocity": [float(raw[4]), float(raw[5]), float(raw[6])],
-                "mach": row["velocity"] / row["mach"] if row["mach"] else 0.0,
+                "mach": float(raw[7]),
             },
-            "row": row,
+            "row": row_dict(bc, t),
         }
     raise AssertionError("unknown operation %r" % op)
 
@@ -455,8 +473,11 @@ def check_matrix(bc, doc):
     # day the wrapper grows it)
     for name in ("integrate", "integrate_at", "find_apex", "find_max_range", "find_zero_angle", "zero_point"):
         assert hasattr(bc, name), "module has no %s" % name
-    for name in ("find_zero_angle_ridder", "find_zero_point_ridder"):
-        assert not hasattr(bc, name), "module now has %s: support the fixture's Ridder-only ops" % name
+    for name in API_OPS:
+        assert hasattr(bc, name), "module has no %s" % name
+    public = {n for n in dir(bc) if not n.startswith("_") and callable(getattr(bc, n))}
+    new = public - API_OPS - API_HELPERS
+    assert not new, "module has new public callable(s) %s: put them in the support matrix (OPS / METHODS, run_case, API_OPS) or API_HELPERS" % sorted(new)
     for name in ("integrate_euler", "integrate_rk4", "integrate_verlet", "integrate_rkck", "integrate_dopri", "Method"):
         assert not hasattr(bc, name), "module now has %s: support another method in METHODS" % name
     for const in RAW_KEYS.values():
@@ -501,7 +522,7 @@ def main():
 
     for case in cases:
         method = case["method"]
-        reason = METHODS[method] or OPS[case["op"]] or shot_skip_reason(shots[case["shot"]])
+        reason = case_skip_reason(case) or shot_skip_reason(shots[case["shot"]])
         if reason:
             count(method, "skipped")
             skips[reason] = skips.get(reason, 0) + 1

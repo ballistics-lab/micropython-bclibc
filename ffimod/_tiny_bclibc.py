@@ -86,7 +86,7 @@ __all__ = [
     "SHOT_HOLDER_SIZE", "TRAJ_DATA_SIZE",
     "Wind", "Config", "Shot", "Request",
     "version", "integrate", "integrate_at", "integrate_stream",
-    "find_zero_angle", "zero_point", "zero", "aim", "fire",
+    "find_zero_angle", "find_zero_angle_ridder", "zero_point", "zero_point_ridder", "zero", "aim", "fire",
     "find_apex", "find_max_range", "build_multibc", "MultiBC",
     "bench_lat_dp", "bench_lat_sp", "bench_thr_dp", "bench_thr_sp",
     "bench_peak_dp", "bench_peak_sp", "bench",
@@ -123,6 +123,8 @@ _f_at       = _lib.func("i", "tiny_bclibc_integrate_at",      "Pi" + _R + "PP")
 _f_apex     = _lib.func("i", "tiny_bclibc_find_apex",         "PP")
 _f_zero     = _lib.func("i", "tiny_bclibc_find_zero_angle",   "P" + _R + "P")
 _f_zero_point = _lib.func("i", "tiny_bclibc_find_zero_point", "P" + _R + "P")
+_f_zero_ridder = _lib.func("i", "tiny_bclibc_find_zero_angle_ridder", "P" + _R + "P")
+_f_zero_point_ridder = _lib.func("i", "tiny_bclibc_find_zero_point_ridder", "P" + _R + "P")
 _f_maxrange = _lib.func("i", "tiny_bclibc_find_max_range",    "P" + _R + _R + "PP")
 _f_err      = _lib.func("s", "tiny_bclibc_last_error",        "")
 
@@ -689,6 +691,26 @@ def zero_point(shot, dist_ft):
     rc = _f_zero_point(props_c, float(dist_ft), out)
     if rc != 0:
         raise ValueError("zero_point rc={}: {}".format(rc, _f_err()))
+    return struct.unpack_from("<" + _R, out)[0], _parse_traj_at(out, _RS)
+
+
+def find_zero_angle_ridder(shot, dist_ft):
+    """Zero angle (rad) by the Ridder-only search (no Newton step, no altitude-limit lift)."""
+    props_c, _alive = _build_props(shot.buf)
+    out = bytearray(_RS)
+    rc = _f_zero_ridder(props_c, float(dist_ft), out)
+    if rc != 0:
+        raise ValueError("find_zero_angle_ridder rc={}: {}".format(rc, _f_err()))
+    return struct.unpack_from("<" + _R, out)[0]
+
+
+def zero_point_ridder(shot, dist_ft):
+    """Ridder-only counterpart of zero_point(): (zero angle, terminal trajectory point)."""
+    props_c, _alive = _build_props(shot.buf)
+    out = bytearray(_RS + _TRAJ_C_SIZE)
+    rc = _f_zero_point_ridder(props_c, float(dist_ft), out)
+    if rc != 0:
+        raise ValueError("zero_point_ridder rc={}: {}".format(rc, _f_err()))
     return struct.unpack_from("<" + _R, out)[0], _parse_traj_at(out, _RS)
 
 

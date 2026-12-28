@@ -427,6 +427,56 @@ try:
 except Exception as ex:
     _fail("find_apex", ex)
 
+# -- find_apex status 5 (bclibc #67): a barrel elevation <= 0 is an invalid argument -----------------------
+# tiny_bclibc_find_apex returns TINY_BCLIBC_ERR_INVALID_ARG (it returned OK / runtime before); every wrapper raises
+# ValueError for it, as for the other invalid-argument statuses.
+print("\n--- find_apex rejects barrel elevation <= 0 ---")
+for _el in (0.0, -0.01):
+    try:
+        bc.find_apex(
+            Shot(
+                bc=0.310,
+                weight_grain=168.0,
+                diameter_inch=0.308,
+                length_inch=1.2,
+                muzzle_velocity_fps=2750.0,
+                sight_height_ft=0.125,
+                twist_inch=11.0,
+                barrel_elevation_rad=_el,
+                drag_type=DRAG_G7,
+            )
+        )
+        _fail("find_apex elevation {}".format(_el), "no error for an elevation <= 0")
+    except ValueError as ex:
+        _pass("find_apex elevation {} -> ValueError: {}".format(_el, ex))
+    except Exception as ex:
+        _fail("find_apex elevation {}".format(_el), "expected ValueError, got {!r}".format(ex))
+
+# -- Ridder-only zero searches (tiny_bclibc_find_zero_angle_ridder / _find_zero_point_ridder) ---------------
+print("\n--- find_zero_angle_ridder / zero_point_ridder (300 m zero) ---")
+try:
+    _ra = bc.find_zero_angle_ridder(SHOT, ZERO_DIST_FT)
+    if abs(_ra - _ZERO_300M_REF) > _ZERO_300M_TOL:
+        _fail("find_zero_angle_ridder value", "expected ~{:.6f} rad, got {:.6f} rad".format(_ZERO_300M_REF, _ra))
+    else:
+        _pass("find_zero_angle_ridder elev_rad={:.6f}".format(_ra))
+    _za, _zp = bc.zero_point_ridder(SHOT, ZERO_DIST_FT)
+    if abs(_za - _ZERO_300M_REF) > _ZERO_300M_TOL or abs(_zp[1] - ZERO_DIST_FT) > 1e-2:
+        _fail("zero_point_ridder", "angle {:.6f} rad, point at {:.3f} ft (want {:.3f})".format(_za, _zp[1], ZERO_DIST_FT))
+    else:
+        _pass("zero_point_ridder elev_rad={:.6f}  point_dist_ft={:.3f}".format(_za, _zp[1]))
+except Exception as ex:
+    _fail("find_zero_angle_ridder / zero_point_ridder", ex)
+
+# the Ridder-only search takes no Newton shortcut: a target beyond the maximum range is an error (ValueError)
+try:
+    bc.find_zero_angle_ridder(SHOT, 1.0e7)
+    _fail("find_zero_angle_ridder out of range", "no error for a target of 1e7 ft")
+except ValueError as ex:
+    _pass("find_zero_angle_ridder out of range -> ValueError: {}".format(ex))
+except Exception as ex:
+    _fail("find_zero_angle_ridder out of range", "expected ValueError, got {!r}".format(ex))
+
 # -- integrate_at --------------------------------------------------------------
 print("\n--- integrate_at (POS_X = 1000 ft) ---")
 try:

@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `find_zero_angle_ridder(shot, dist_ft)` and `zero_point_ridder(shot, dist_ft)` in all three backends (natmod / usermod
+  `src/tiny_bclibc_mp.c` + `src/tiny_bclibc.py`, ffimod `_tiny_bclibc.py`): the plain Ridder-only zero searches of the core
+  (`tiny_bclibc_find_zero_angle_ridder` / `_find_zero_point_ridder`, no Newton step, no altitude-limit lift; a target beyond the
+  maximum range raises `ValueError`). `find_zero_angle` / `zero_point` are unchanged (Newton with Ridder fallback).
+
 ### Chores
+- Bumped the `bclibc` submodule from ab68dd7 to 6d62dbd (bclibc main: #64 adaptive engines end a flight at the limit event, #65 raw
+  `mach` of `tiny_bclibc` is the speed of sound, #66 rows of one step in time order with flags ALL, #67 ZERO_DOWN root kept at the end of
+  a truncated step; `tiny_bclibc_find_apex` returns status 5 for a barrel elevation <= 0). `find_apex` of every backend raises
+  `ValueError` for it (all non-zero statuses are `ValueError`s; test in `tests/test_bclibc.py`).
 - Bumped the `bclibc` submodule from `v2.2.1` (e0f9da2) to ab68dd7 (bclibc main, 130 commits later). `tiny_bclibc` changes in it:
   exact canted-frame zero and max-range searches, absolute-altitude atmosphere in the rows (`density_ratio` of a row at a non-zero
   altitude), time rows end at the range limit, Ridder-only zero entries, vacuum / gravity validation. The existing tests print the same
@@ -25,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Regression test in `tests/test_ffi.py`.
 
 ### Tests
+- `tests/test_convergence.py` (second revision, bclibc 6d62dbd): the Ridder-only `find_zero_angle` / `find_zero_point` ops are run
+  (non-lofted; the 4 lofted cases stay explicit skips: tiny_bclibc has no lofted search); the raw-`mach` adaptation
+  (`row.velocity / row.mach`) is gone (`integrate_at`'s raw mach is the speed of sound in ft/s on every backend); the findings
+  `tiny-flag-row-order` and the position part of `adaptive-stop-overshoot` are resolved. One strict xfail is left,
+  `tiny-no-terminal-row`: `tiny_bclibc_integrate` still writes no terminal row (flag 0) at a minimum-altitude / minimum-velocity
+  stop (steep_down_45, min_velocity_stop: 5 rows vs 6, 9 vs 10; every other row is the spec's). `check_matrix` now fails on ANY public
+  callable of the module that is not in the matrix. Result, double-precision FFI (CPython and MicroPython unix): 207 passed,
+  2 xfailed, 4 skipped (lofted), 0 failed.
 - `tests/test_convergence.py`: the shared bclibc convergence fixture (`bclibc/tests/convergence/convergence.json`, schema 1) run through
   the Python API with an explicit support matrix (only Tsitouras, no Ridder-only zero ops), strict-xfail registry of known
   disagreements, double-precision FFI build as the gate, single-precision builds reported only. See the header of the file.

@@ -16,7 +16,8 @@ MicroPython — choose the one that fits your target and deployment constraints:
 | **FFI** (`libtiny_bclibc.so`) | `ffimod/`  | any unix port arch                             | `import _tiny_bclibc` from `ffimod/`  |
 
 All three expose the same Python API: `Shot`, `Request`, `Wind`, `Config`,
-`integrate`, `integrate_stream`, `find_zero_angle`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`,
+`integrate`, `integrate_stream`, `find_zero_angle`, `find_zero_angle_ridder`, `zero_point`, `zero_point_ridder`, `zero`, `aim`,
+`fire`, `find_apex`, `find_max_range`,
 and all flag / index constants.
 
 ---
@@ -651,8 +652,8 @@ Both skip automatically on 32-bit platforms (pointer size ≠ 8 bytes).
 
 `ffimod/_tiny_bclibc.py` supports both `single` and `double` precision via
 `MP_BCLIBC_PRECISION` and provides the same API as the natmod: `Shot`, `Request`,
-`Wind`, `Config`, `integrate`, `integrate_stream`, `find_zero_angle`, `zero`, `aim`, `fire`, `find_apex`,
-`find_max_range`, and all flag / index constants.
+`Wind`, `Config`, `integrate`, `integrate_stream`, `find_zero_angle`, `find_zero_angle_ridder`, `zero_point`,
+`zero_point_ridder`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, and all flag / index constants.
 
 ## Test (QEMU — Cortex-M3 / armv7m)
 
@@ -719,7 +720,11 @@ def on_point(row):
 total, stop_reason = bc.integrate_stream(shot, req, on_point)
 
 # ── Zero-angle search ─────────────────────────────────────────────────────────
-elevation_rad = bc.find_zero_angle(shot, zero_distance_ft)
+elevation_rad = bc.find_zero_angle(shot, zero_distance_ft)          # Newton, Ridder fallback
+elevation_rad = bc.find_zero_angle_ridder(shot, zero_distance_ft)   # Ridder only (bclibc/py_ballisticcalc find_zero_angle);
+#   a target beyond the maximum range raises ValueError (the Newton search above still returns an angle)
+angle_rad, point = bc.zero_point(shot, zero_distance_ft)            # + the terminal trajectory row
+angle_rad, point = bc.zero_point_ridder(shot, zero_distance_ft)
 
 # ── High-level calculator helpers ────────────────────────────────────────────
 elevation_rad = bc.zero(shot, zero_distance_ft)
@@ -735,7 +740,7 @@ raw, full = bc.integrate_at(shot, bc.INTERP_POS_X, distance_ft)
 # full: same 16-tuple as integrate() rows
 
 # ── Apex ──────────────────────────────────────────────────────────────────────
-apex = bc.find_apex(shot)   # → single trajectory row 16-tuple
+apex = bc.find_apex(shot)   # → single trajectory row 16-tuple; ValueError (status 5, invalid argument) if barrel_elevation <= 0
 
 # ── Trajectory flag constants ─────────────────────────────────────────────────
 tiny_bclibc.TRAJ_FLAG_NONE       # 0
